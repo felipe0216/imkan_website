@@ -1,5 +1,7 @@
 # Phase 4 report: home page v2
 
+> The screenshots and gate outputs this report names were removed in the 2026-11-29 clean-up; they are in the git history.
+
 Date: 2026-11-19. Branch `feature/redesign`, page `site/index.html`. Nothing pushed.
 
 ## What changed

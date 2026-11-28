@@ -52,7 +52,7 @@ Work proceeds one major item at a time, each split into small steps, each step r
 ## 3. Folder structure
 
 ```
-/                              repo root (old React site lives here until cut-over)
+/                              repo root (the old React site was removed after cut-over, 2026-11-29)
 ├── PROJECT_SPEC.md            this file
 ├── DECISION_TRACKER.md        running decision log and addendum (wins over this file)
 ├── CLAUDE.md                  rules for Claude sessions
@@ -89,9 +89,10 @@ Work proceeds one major item at a time, each split into small steps, each step r
     ├── content-inventory.md   original wording, verbatim
     ├── wording-changes.md     every departure from it, for review
     ├── acceptance-criteria.md, security-plan.md, skills-playbook.md
-    ├── baseline/              the old site measured
-    ├── logo/, art/            generators for the logo and case art
-    └── DESIGN-legacy.md       the old site's look
+    ├── qa/                    visual QA notes
+    ├── brand/                 brand assets and their build scripts
+    ├── design-explorations/   hero palettes and scenes we tried, kept for ideas
+    └── logo/, art/            generators for the logo and case art
 ```
 
 ---
@@ -272,7 +273,7 @@ Phases run in this order; inside a phase, one item at a time.
 ### Phase 8. Cut-over
 - [ ] 8.1 `production-audit`, pre-merge checklist
 - [ ] 8.2 Merge, live checks, rollback ready
-- [ ] 8.3 Clean-up: remove the old React app, the main checkout's untracked skills copy
+- [x] 8.3 Clean-up: old React app, old guides, the baseline, logo explorations and QA screenshots removed; the main checkout's untracked skills copy replaced by the tracked one (2026-11-29)
 
 ---
 

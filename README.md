@@ -2,7 +2,7 @@
 
 The website of Imkan.ai, a Saudi AI and data engineering consultancy. Hosted on Azure Static Web Apps, with a Python Azure Functions backend for the contact and job-application forms.
 
-**A redesign is in progress** on the `feature/redesign` branch. Until it is merged, production runs the old React site at the repository root.
+The site is static HTML in `site/`, live at https://www.imkan.ai. The old React site was removed on 2026-11-29 (it is in the git history).
 
 | Plan and decisions | |
 |---|---|
@@ -15,17 +15,16 @@ The website of Imkan.ai, a Saudi AI and data engineering consultancy. Hosted on 
 ## Repository layout
 
 ```
-site/        the new site: static HTML pages built with Vite (redesign)
+site/        the site: static HTML pages built with Vite
 api/         Azure Functions: POST /api/contact, POST /api/apply
-components/, App.tsx, index.html, index.tsx   the old React site (production until cut-over)
-Documentation/   plans, decisions, inventories, audits
+Documentation/   plans, decisions, inventories, QA notes, brand assets
 ```
 
 ## Requirements
 
 | Tool | Version | Used for |
 |---|---|---|
-| Node.js | 22 or newer | both sites |
+| Node.js | 22 or newer | `site/` and the brand build scripts |
 | Python | 3.11 (Azure), 3.13 works locally | `api/` |
 | Azure Functions Core Tools | 4 | running `api/` locally |
 | Google Chrome | any current | Playwright tests and the design checks |
@@ -34,12 +33,11 @@ Dependencies live where each tool reads them; there is no root `requirements.txt
 
 | File | What |
 |---|---|
-| `site/package.json` | New site: Vite, TypeScript, Playwright, axe |
-| `package.json` | Old React site |
+| `site/package.json` | The site: Vite, TypeScript, Playwright, axe |
 | `api/requirements.txt` | Functions runtime (read by Azure at deploy) |
 | `api/requirements-dev.txt` | Runtime + pytest and ruff |
 
-## The new site (`site/`)
+## The site (`site/`)
 
 ```bash
 cd site
@@ -75,16 +73,15 @@ Local settings go in `api/local.settings.json`, which is gitignored. Settings us
 | `FORMS_TEST_RECIPIENTS` | Recipients in test mode (none if unset) |
 | `FORMS_RATE_LIMIT`, `FORMS_RATE_WINDOW_SECONDS` | Per-IP limit (default 5 per 600 s) |
 
-## The old site (repository root)
+### If a form fails
 
-```bash
-npm install
-npm run dev          # http://localhost:3000
-npm run build
-```
+- `GET https://www.imkan.ai/api/contact` should answer `{"error": "Method not allowed"}`: the API is up and only takes POST.
+- A 500 ("Failed to process contact form") usually means `AZURE_STORAGE_CONNECTION_STRING` is missing or wrong in Azure (Static Web App, Environment variables): check the settings above, without copying their values anywhere. A 429 is the per-IP rate limit.
+- Submissions land in the `contactsubmissions` and `jobapplications` tables; test-mode ones in `contactsubmissionstest` and `jobapplicationstest`. Responses include `testMode`.
+- A failed notification email never fails a stored submission, so check the table before assuming a lost message.
 
 ## Deployment
 
 - Pushes to `main` deploy production through `.github/workflows/azure-static-web-apps-*.yml`.
-- Every pull request into `main` gets a preview environment. On `feature/redesign` the workflow builds `site/`, so its draft PR previews the new site.
+- Every pull request into `main` gets a preview environment, built from `site/` and `api/`; its forms run in test mode.
 - `.github/workflows/checks.yml` runs ruff, pytest, the site's typecheck, build and Playwright tests on every PR.
