@@ -80,7 +80,7 @@ rhythm:
 
 # Imkan.ai design system, v2
 
-> Replaces v1 (oxblood on stone, 2026-11-16). What changed and why: ADR 0010 and decisions D-012 to D-019 in `DECISION_TRACKER.md`. The old React site's look is archived in `Documentation/DESIGN-legacy.md`.
+> Replaces v1 (oxblood on stone, 2026-11-16). What changed and why: ADR 0010 and decisions D-012 to D-019 in `DECISION_TRACKER.md`. The old React site's look (and its `DESIGN-legacy.md`) is in the git history.
 
 ## Overview
 

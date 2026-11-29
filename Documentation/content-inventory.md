@@ -3,7 +3,7 @@
 Purpose: the exact, original wording of the current Imkan.ai website, kept as the reference for the static HTML redesign. The rule is "design first, keep the wording as much as possible". Any wording change made during the redesign must be logged against this file in `Documentation/wording-changes.md`.
 
 - Date: 2026-11-16
-- Source: taken from the React site on the `claude/skills-review-bc3974` branch.
+- Source: taken from the React site on the `claude/skills-review-bc3974` branch. That site was removed on 2026-11-29; the `components/...` line references below point into the git history before that date.
 - Strings are copied exactly as written in the source (spelling, capitalization, punctuation, numbers). Typos are not fixed.
 - Where CSS changes how text looks (for example `uppercase`), the source text is given and the visual effect is noted, e.g. `(shown uppercase via CSS)`.
 - Where a string is split across JSX elements, the full sentence is given, with the styled part in brackets, e.g. `[highlight: "Future?"]`.

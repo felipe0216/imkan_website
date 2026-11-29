@@ -1,33 +1,27 @@
 ---
-description: Imkan.ai website — architecture, stack, file map, and core conventions
+description: Imkan.ai website: architecture, stack, file map, and core conventions
 alwaysApply: true
 ---
 
-# Imkan.ai Website — Project Memory
+# Imkan.ai Website: Project Memory
 
-Single-page marketing site for **imkan.ai**, a Saudi (Vision 2030) AI & data engineering consultancy.
+Marketing site for **imkan.ai**, a Saudi (Vision 2030) AI and data engineering consultancy, live on Azure Static Web Apps (every merge to `main` deploys).
 
 ## Stack
-- **React 19 + TypeScript**, bundled by **Vite** (`npm run dev` on port 3000, `npm run build`, `npm run preview`).
-- **Tailwind CSS via CDN**, `tailwind.config` configured inline in `index.html` (theme/animations/keyframes). There is **no** `tailwind.config.js` or PostCSS build. Custom CSS utilities (`.glass-card`, `.spotlight-card`, `.hero-glow`, `.text-glow`, scrollbar) live in **`index.css`**, imported by `index.tsx`.
-- Icons: **Material Symbols Outlined** (`<span className="material-symbols-outlined">icon_name</span>`).
-- Font: **Space Grotesk** (`font-display` / `font-sans`).
-- Backend: **Python Azure Functions** in `api/` (`/api/contact`, `/api/apply`). Hosted as an **Azure Static Web App** (`staticwebapp.config.json`).
-
-## Render flow & routing
-`index.tsx` → `App.tsx`. `App.tsx` owns global state: `isContactModalOpen` (threaded via `onOpenContact`) and `path` — a lightweight **History-API router** (no router lib). `path === '/careers'` renders `<Careers>`, otherwise the home page: `Hero → Services → Methodology → WhyUs → CaseStudies → Team` inside `<main>`. `Navbar`/`Footer` (rendered on every route) receive `onNavigate` + `currentPath`; section links navigate home first when off the home page. `/careers` refreshes work via `navigationFallback` in `staticwebapp.config.json`.
-
-## Section IDs (used by Navbar scroll + IntersectionObserver)
-`home`, `services`, `methodology`, `why-us`, `cases`, `about`. Keep these stable; the Navbar (`navLinks`, observer list) and Footer anchor links depend on them.
+- **Static HTML pages in `site/`, built by Vite** (`cd site`, `npm run dev` on port 5173, `npm run build`, `npm run test:e2e`, `npm run check`). Plain CSS on the `design-taste-frontend` kit; no framework.
+- Fonts: Funnel Display and Funnel Sans, self-hosted in `site/public/fonts/`.
+- Backend: **Python Azure Functions** in `api/` (`/api/contact`, `/api/apply`). Static Web Apps config: `site/staticwebapp.config.json`.
 
 ## File map
-- `components/` — all UI. `Navbar`, `Hero` (+ `HeroBackground`), `Services`, `Methodology`, `WhyUs`, `CaseStudies`, `Team`, `Footer`, `ContactFormModal`, `Careers` (the `/careers` page), `JobApplicationModal` (job application form → `/api/apply`).
-- `Team_full.tsx` is **NOT imported** anywhere (dead file) — don't edit it expecting changes to show.
-- `api/function_app.py` — `/api/contact` + `/api/apply` Azure Functions (Table Storage `contactsubmissions` / `jobapplications`).
-- `public/images/` — `logos/`, `methodology/`, `profile_pictures/`, `services/`, `use_cases/`.
-- `Documentation/` — deployment & contact-form guides (markdown only).
+- `site/<page>/index.html`: one page each (home, `careers/`, `work/` + 11 cases, `privacy/`, `terms/`, `404/`). Shared parts in `site/partials/`, included with `<!-- @include partials/<file>.html -->`.
+- `site/content/`: content for the generated pages (`cases.json`, `roles.json`, `privacy.md`, `terms.md`), built by `site/scripts/build-*.mjs`.
+- `site/public/`: `assets/` (the kit, unmodified), `styles/`, `scripts/`, `images/`, `fonts/`, `brand/`.
+- `site/tests/`: Playwright smoke, axe and layout tests; add each new page to `site/tests/pages.ts`.
+- `api/function_app.py`: both endpoints (Table Storage `contactsubmissions` / `jobapplications`).
+- `Documentation/`: decisions (`adr/`), wording (`content-inventory.md`, `wording-changes.md`), QA notes, brand assets.
 
 ## Conventions
-- Each data-driven section defines a **typed data array/record at the top of the file**, then maps over it. To change copy/cards, edit that data — not the JSX.
-- Contact CTAs call the `onOpenContact` prop (threaded from `App.tsx`); don't create new modal state.
-- Only create files when necessary; prefer editing existing files. No new dependencies without need (deps are intentionally minimal).
+- Read `DESIGN.md` and `Documentation/adr/` before UI work; `PROJECT_SPEC.md` and `DECISION_TRACKER.md` (which wins) for the plan.
+- Generated pages: change `site/content/`, then rebuild; do not hand-edit the generated HTML.
+- Only create files when necessary; prefer editing existing files. No new dependencies without approval.
+- No em dashes in site copy. Never invent facts; log wording changes in `Documentation/wording-changes.md`.
