@@ -10,6 +10,12 @@ FORMS_BLOCKED_EMAILS (app setting, comma-separated) lists sender emails to hold
 back the same way: each entry is an address or 'sha256:<hex of the lowercased
 address>', so addresses need not be written in plain text anywhere.
 
+Cloudflare Turnstile (D-037): with TURNSTILE_SECRET_KEY set, a production
+submission whose cf-turnstile-response token Cloudflare does not confirm is held
+back the same way. Test mode checks a token, if one is sent, against Cloudflare's
+always-pass test secret. If Cloudflare cannot be reached the check lets the
+submission through (a lead is never lost to an outage) and records 'unavailable'.
+
 Test mode (ADR 0004): submissions from preview environments or localhost are
 stored in separate tables and only emailed to FORMS_TEST_RECIPIENTS, so testing
 never touches real data or the real inbox. FORMS_TEST_MODE=1/0 forces it on/off.
@@ -28,6 +34,10 @@ import re
 import string
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from urllib.parse import urlparse
@@ -67,6 +77,7 @@ FIELD_LIMITS = {
     'jobId': 100,
     'linkedin': 300,
     'fill_ms': 20,
+    'cf-turnstile-response': 2048,
 }
 
 # Hidden field that people never see or fill in; bots often do.
@@ -80,6 +91,12 @@ SUSPECT_PARTITION = 'suspect'
 # The bot seen in Dec 2026: a one-word last name of mixed-case letters
 # ("kHtQwPzLm" style) together with a bare 9-digit phone number.
 BARE_PHONE_RE = re.compile(r'^\d{9}$')
+
+TURNSTILE_FIELD = 'cf-turnstile-response'
+TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify'
+# Cloudflare's published test secret that accepts the test site key's dummy token (previews, localhost).
+TURNSTILE_TEST_SECRET = '1x0000000000000000000000000000000AA'
+TURNSTILE_TIMEOUT_SECONDS = 5
 
 EMAIL_RE = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 
@@ -242,6 +259,7 @@ def read_submission(req, field_names):
         fields = {name: (form.get(name) or '') for name in field_names}
         fields[HONEYPOT_FIELD] = form.get(HONEYPOT_FIELD) or ''
         fields[TIMING_FIELD] = form.get(TIMING_FIELD) or ''
+        fields[TURNSTILE_FIELD] = form.get(TURNSTILE_FIELD) or ''
         upload = req.files.get('cv') or req.files.get('cvFile')
         if upload is not None and upload.filename:
             data = upload.read(MAX_CV_BYTES + 1)
@@ -256,6 +274,7 @@ def read_submission(req, field_names):
         fields = {name: body.get(name) or '' for name in field_names}
         fields[HONEYPOT_FIELD] = body.get(HONEYPOT_FIELD) or ''
         fields[TIMING_FIELD] = body.get(TIMING_FIELD) or ''
+        fields[TURNSTILE_FIELD] = body.get(TURNSTILE_FIELD) or ''
         cv_base64 = (body.get('cvBase64') or '').strip()
         if cv_base64:
             try:
@@ -317,6 +336,46 @@ def spam_reasons(fields, from_form, check_name=False):
     if is_blocked_email(fields.get('email')):
         reasons.append('blocked-email')
     return reasons
+
+
+def _siteverify(secret, token, ip):
+    """POST the token to Cloudflare. Returns the parsed JSON reply; raises on network or parse errors."""
+    data = {'secret': secret, 'response': token, 'idempotency_key': str(uuid.uuid4())}
+    if ip and ip != 'unknown':
+        data['remoteip'] = ip
+    request = urllib.request.Request(
+        TURNSTILE_VERIFY_URL,
+        data=urllib.parse.urlencode(data).encode('ascii'),
+        headers={'Content-Type': 'application/x-www-form-urlencoded'},
+        method='POST',
+    )
+    with urllib.request.urlopen(request, timeout=TURNSTILE_TIMEOUT_SECONDS) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+def verify_turnstile(token, ip, test_mode):
+    """Return 'skipped', 'ok', 'failed' or 'unavailable'."""
+    if _env_flag('FORMS_SPAM_FILTER') is False:
+        return 'skipped'
+    if test_mode:
+        if not token:
+            return 'skipped'
+        secret = TURNSTILE_TEST_SECRET
+    else:
+        secret = (os.environ.get('TURNSTILE_SECRET_KEY') or '').strip()
+        if not secret:
+            return 'skipped'
+    if not token:
+        return 'failed'
+    try:
+        reply = _siteverify(secret, token, ip)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        logging.warning('Turnstile check unavailable: %s', type(exc).__name__)
+        return 'unavailable'
+    if reply.get('success') is True:
+        return 'ok'
+    logging.info('Turnstile check failed: %s', ','.join(reply.get('error-codes') or []) or 'no reason given')
+    return 'failed'
 
 
 def validate_cv(cv):
@@ -531,6 +590,9 @@ def handle_contact(req):
             return _response(400, {'error': 'Invalid email format'})
 
         reasons = spam_reasons(fields, _is_form_request(req), check_name=True)
+        turnstile = verify_turnstile(fields[TURNSTILE_FIELD], ip, test_mode)
+        if turnstile == 'failed':
+            reasons.append('turnstile-failed')
         submitted_at = _now_iso()
         row_key = _new_row_key()
         entity = TableEntity()
@@ -542,6 +604,7 @@ def handle_contact(req):
         entity['ipAddress'] = ip
         entity['userAgent'] = req.headers.get('user-agent', 'unknown')
         entity['fillMs'] = fields[TIMING_FIELD]
+        entity['turnstile'] = turnstile
         if reasons:
             entity['spamReasons'] = ','.join(reasons)
 
@@ -600,6 +663,9 @@ def handle_apply(req):
             return _response(400, {'error': 'Invalid email format'})
 
         reasons = spam_reasons(fields, _is_form_request(req))
+        turnstile = verify_turnstile(fields[TURNSTILE_FIELD], ip, test_mode)
+        if turnstile == 'failed':
+            reasons.append('turnstile-failed')
         submitted_at = _now_iso()
         row_key = _new_row_key()
         entity = TableEntity()
@@ -614,6 +680,7 @@ def handle_apply(req):
         entity['ipAddress'] = ip
         entity['userAgent'] = req.headers.get('user-agent', 'unknown')
         entity['fillMs'] = fields[TIMING_FIELD]
+        entity['turnstile'] = turnstile
         if reasons:
             entity['spamReasons'] = ','.join(reasons)
 
