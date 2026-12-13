@@ -27,7 +27,7 @@ def fakes(monkeypatch):
         ),
     )
     for name in ('FORMS_TEST_MODE', 'FORMS_TEST_RECIPIENTS', 'CONTACT_NOTIFICATION_RECIPIENTS',
-                 'FORMS_RATE_LIMIT', 'FORMS_RATE_WINDOW_SECONDS'):
+                 'FORMS_RATE_LIMIT', 'FORMS_RATE_WINDOW_SECONDS', 'FORMS_BLOCKED_EMAILS'):
         monkeypatch.delenv(name, raising=False)
     # The spam filter has its own tests below; the other tests check the rest of the flow.
     monkeypatch.setenv('FORMS_SPAM_FILTER', '0')
@@ -333,3 +333,34 @@ def test_spam_filter_can_be_switched_off(fakes, monkeypatch):
 def test_timing_field_length_is_limited():
     resp = fa.handle_contact(multipart_request('contact', {**HUMAN, 'fill_ms': '9' * 21}))
     assert resp.status_code == 400
+
+
+@pytest.mark.parametrize('entry', [
+    'Ada@Example.com',
+    'sha256:' + __import__('hashlib').sha256(b'ada@example.com').hexdigest(),
+])
+def test_blocked_email_is_held_back(fakes, spam_filter_on, monkeypatch, entry):
+    saved, emails = fakes
+    monkeypatch.setenv('FORMS_BLOCKED_EMAILS', f'other@example.org, {entry}')
+    resp = fa.handle_contact(multipart_request('contact', {**HUMAN, 'email': ' ADA@example.com'}))
+    assert body(resp)['success'] is True and body(resp)['emailed'] is False
+    assert saved[0][1]['PartitionKey'] == 'suspect'
+    assert saved[0][1]['spamReasons'] == 'blocked-email'
+    assert emails == []
+
+
+def test_blocked_email_applies_to_applications(fakes, spam_filter_on, monkeypatch):
+    saved, emails = fakes
+    monkeypatch.setenv('FORMS_BLOCKED_EMAILS', 'ada@example.com')
+    fa.handle_apply(multipart_request('apply', {**APPLY, 'fill_ms': '90000'},
+                                      {'cv': ('cv.pdf', PDF, 'application/pdf')}))
+    assert saved[0][1]['spamReasons'] == 'blocked-email'
+    assert emails == []
+
+
+def test_other_emails_pass_the_blocklist(fakes, spam_filter_on, monkeypatch):
+    saved, emails = fakes
+    monkeypatch.setenv('FORMS_BLOCKED_EMAILS', 'someone@example.org')
+    fa.handle_contact(multipart_request('contact', HUMAN))
+    assert saved[0][1]['PartitionKey'] == 'contact'
+    assert len(emails) == 1

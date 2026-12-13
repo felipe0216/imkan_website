@@ -228,4 +228,5 @@ Approved by Felipe ("Six stages", "Make your data work"):
 - Likely subscription bombing or form probing: real third parties' addresses put into many sites' forms. Our form emails only us, so nobody else is harmed.
 - The honeypot and rate limit missed it: the bot leaves the hidden field empty and sends only a few a day.
 - Built step 1 (D-036). Checked against the stored rows, the name-and-phone rule matches all 47 bot rows and none of the real ones. To review held-back submissions: Azure Portal, storage account, Storage browser, the table, filter `PartitionKey eq 'suspect'`.
-- Open: deleting the 47 stored bot rows (needs Felipe's confirmation); Turnstile if the bot changes.
+- Felipe asked to block the bot's most-used email: `FORMS_BLOCKED_EMAILS` app setting (addresses or SHA-256 hashes, never in the repo); a match is held back like other suspects. By then the bot rows were 50 (11 sender addresses).
+- Open: deleting the stored bot rows (needs Felipe's confirmation); Turnstile (Felipe asked for it, 2026-12-14).

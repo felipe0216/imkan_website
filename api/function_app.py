@@ -6,6 +6,9 @@ Both endpoints accept either JSON (the old React site's format) or form data
 Spam filter: submissions that look automated (see spam_reasons) are still
 stored, under PartitionKey 'suspect' with the reasons, but not emailed, and the
 sender gets the normal success reply. FORMS_SPAM_FILTER=0 turns it off.
+FORMS_BLOCKED_EMAILS (app setting, comma-separated) lists sender emails to hold
+back the same way: each entry is an address or 'sha256:<hex of the lowercased
+address>', so addresses need not be written in plain text anywhere.
 
 Test mode (ADR 0004): submissions from preview environments or localhost are
 stored in separate tables and only emailed to FORMS_TEST_RECIPIENTS, so testing
@@ -14,6 +17,7 @@ never touches real data or the real inbox. FORMS_TEST_MODE=1/0 forces it on/off.
 
 import azure.functions as func
 import base64
+import hashlib
 import binascii
 import html
 import json
@@ -278,6 +282,20 @@ def _looks_generated(last_name, phone):
     )
 
 
+def _blocked_emails():
+    raw = os.environ.get('FORMS_BLOCKED_EMAILS') or ''
+    return {entry.strip().lower() for entry in raw.split(',') if entry.strip()}
+
+
+def is_blocked_email(email):
+    email = (email or '').strip().lower()
+    if not email:
+        return False
+    blocked = _blocked_emails()
+    digest = 'sha256:' + hashlib.sha256(email.encode('utf-8')).hexdigest()
+    return email in blocked or digest in blocked
+
+
 def spam_reasons(fields, from_form, check_name=False):
     """Return a list of reasons the submission looks automated (empty if none)."""
     if _env_flag('FORMS_SPAM_FILTER') is False:
@@ -296,6 +314,8 @@ def spam_reasons(fields, from_form, check_name=False):
             reasons.append('bad-timing')
     if check_name and _looks_generated(fields.get('lastName'), fields.get('phone')):
         reasons.append('generated-name')
+    if is_blocked_email(fields.get('email')):
+        reasons.append('blocked-email')
     return reasons
 
 
