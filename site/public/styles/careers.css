@@ -23,6 +23,7 @@
 .field__help { color: var(--muted); font-weight: 400; }
 #apply .form > * { grid-column: 1 / -1; }
 #apply .form__status:empty { display: none; }
+#apply .form__turnstile--quiet { position: absolute; }
 
 /* Past roles on the dark band: one row per role, its details on demand */
 .roles { display: grid; }
