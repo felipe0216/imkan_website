@@ -29,6 +29,8 @@ def fakes(monkeypatch):
     for name in ('FORMS_TEST_MODE', 'FORMS_TEST_RECIPIENTS', 'CONTACT_NOTIFICATION_RECIPIENTS',
                  'FORMS_RATE_LIMIT', 'FORMS_RATE_WINDOW_SECONDS'):
         monkeypatch.delenv(name, raising=False)
+    # The spam filter has its own tests below; the other tests check the rest of the flow.
+    monkeypatch.setenv('FORMS_SPAM_FILTER', '0')
     fa.reset_rate_limits()
     return saved, emails
 
@@ -231,4 +233,103 @@ def test_apply_strips_path_from_filename(fakes):
 def test_apply_requires_job_title():
     resp = fa.handle_apply(multipart_request('apply', {**APPLY, 'jobTitle': ''},
                                              {'cv': ('cv.pdf', PDF, 'application/pdf')}))
+    assert resp.status_code == 400
+
+
+# ---------------- spam filter ----------------
+
+HUMAN = {**CONTACT, 'fill_ms': '24000'}
+BOT = {**CONTACT, 'lastName': 'kHtQwPzLmR', 'phone': '512345678', 'fill_ms': '24000'}
+
+
+@pytest.fixture
+def spam_filter_on(monkeypatch):
+    monkeypatch.delenv('FORMS_SPAM_FILTER', raising=False)  # on by default
+
+
+def test_spam_filter_passes_a_person(fakes, spam_filter_on):
+    saved, emails = fakes
+    resp = fa.handle_contact(multipart_request('contact', HUMAN))
+    assert body(resp)['emailed'] is True
+    entity = saved[0][1]
+    assert entity['PartitionKey'] == 'contact' and 'spamReasons' not in entity
+    assert entity['fillMs'] == '24000'
+    assert len(emails) == 1
+
+
+@pytest.mark.parametrize('fields,reason', [
+    ({**HUMAN, 'fill_ms': ''}, 'no-timing'),
+    ({**HUMAN, 'fill_ms': '800'}, 'too-fast'),
+    ({**HUMAN, 'fill_ms': 'soon'}, 'bad-timing'),
+    (BOT, 'generated-name'),
+])
+def test_spam_filter_flags_contact(fakes, spam_filter_on, fields, reason):
+    saved, emails = fakes
+    resp = fa.handle_contact(multipart_request('contact', fields))
+    assert resp.status_code == 200
+    data = body(resp)
+    assert data['success'] is True and data['emailed'] is False
+    table, entity = saved[0]
+    assert table == 'contactsubmissions'
+    assert entity['PartitionKey'] == 'suspect'
+    assert reason in entity['spamReasons'].split(',')
+    assert emails == []
+
+
+def test_spam_filter_flags_json_body(fakes, spam_filter_on):
+    saved, emails = fakes
+    fa.handle_contact(json_request('contact', HUMAN))
+    assert saved[0][1]['spamReasons'] == 'json-body'
+    assert emails == []
+
+
+@pytest.mark.parametrize('last,phone', [
+    ('McDonald', '512345678'),       # one capital inside
+    ('De La Cruz', '512345678'),     # several words
+    ('kHtQwPzLmR', '+966512345678'),  # phone with country code
+    ('kHtQwPzLmR', '0512345678'),    # ten digits
+    ('ALJOHANI', '512345678'),       # all capitals
+])
+def test_spam_filter_name_rule_spares_real_shapes(fakes, spam_filter_on, last, phone):
+    saved, emails = fakes
+    fa.handle_contact(multipart_request('contact', {**HUMAN, 'lastName': last, 'phone': phone}))
+    assert saved[0][1]['PartitionKey'] == 'contact'
+    assert len(emails) == 1
+
+
+def test_spam_filter_flags_application_without_timing(fakes, spam_filter_on):
+    saved, emails = fakes
+    resp = fa.handle_apply(multipart_request('apply', APPLY, {'cv': ('cv.pdf', PDF, 'application/pdf')}))
+    assert body(resp)['success'] is True and body(resp)['emailed'] is False
+    assert saved[0][0] == 'jobapplications'
+    assert saved[0][1]['PartitionKey'] == 'suspect'
+    assert saved[0][1]['spamReasons'] == 'no-timing'
+    assert emails == []
+
+
+def test_spam_filter_passes_application_from_the_site(fakes, spam_filter_on):
+    saved, emails = fakes
+    fa.handle_apply(multipart_request('apply', {**APPLY, 'fill_ms': '90000'},
+                                      {'cv': ('cv.pdf', PDF, 'application/pdf')}))
+    assert saved[0][1]['PartitionKey'] == 'application'
+    assert len(emails) == 1
+
+
+def test_spam_filter_keeps_test_mode_table(fakes, spam_filter_on):
+    saved, _ = fakes
+    fa.handle_contact(multipart_request('contact', BOT, headers={'x-forwarded-host': 'localhost'}))
+    assert saved[0][0] == 'contactsubmissionstest'
+    assert saved[0][1]['PartitionKey'] == 'suspect'
+
+
+def test_spam_filter_can_be_switched_off(fakes, monkeypatch):
+    saved, emails = fakes
+    monkeypatch.setenv('FORMS_SPAM_FILTER', '0')
+    fa.handle_contact(multipart_request('contact', BOT))
+    assert saved[0][1]['PartitionKey'] == 'contact'
+    assert len(emails) == 1
+
+
+def test_timing_field_length_is_limited():
+    resp = fa.handle_contact(multipart_request('contact', {**HUMAN, 'fill_ms': '9' * 21}))
     assert resp.status_code == 400
