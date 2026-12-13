@@ -236,7 +236,7 @@
             <p class="field__error" id="a-link-err" hidden>Write the full address, starting with https://</p></div>
           <div class="field"><label for="a-msg">Why you? (optional)</label>
             <textarea id="a-msg" name="message" rows="4" maxlength="5000"></textarea></div>
-          <input type="text" name="company_website" tabindex="-1" autocomplete="off" aria-hidden="true" hidden>
+          <input type="text" name="company_website" tabindex="-1" autocomplete="off" aria-hidden="true" hidden><input type="hidden" name="fill_ms" value="">
           <div class="btn-row"><button class="btn btn--primary" type="submit">Submit application</button></div>
           <p class="form__status" role="status" data-form-status></p>
         </form></div>
@@ -252,6 +252,7 @@
 <script type="module" src="/assets/motion/motion.js"></script>
 <script type="module" src="/assets/layout/layout.js"></script>
 <script type="module" src="/scripts/cv-field.js"></script>
+<script type="module" src="/scripts/form-guard.js"></script>
 <script type="module" src="/scripts/play.js"></script>
 </body>
 </html>

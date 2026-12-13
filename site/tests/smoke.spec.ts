@@ -79,3 +79,27 @@ test('the mode button switches light and dark and remembers the choice', async (
   await page.locator('[data-theme-toggle]').click();
   await expect(html).toHaveAttribute('data-theme', 'light');
 });
+
+// Spam filter: the forms send how long the page was open (fill_ms); the API holds back submissions without it.
+test('the contact form sends fill_ms with the submission', async ({ page }) => {
+  let posted = '';
+  await page.route('**/api/contact', async route => {
+    posted = route.request().postData() ?? '';
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, message: 'ok' }) });
+  });
+  await page.goto('/');
+  await page.locator('#f-first').fill('Test');
+  await page.locator('#f-last').fill('Person');
+  await page.locator('#f-phone').fill('+966500000000');
+  await page.locator('#f-email').fill('test@example.com');
+  await page.locator('#f-email').press('Enter');
+  await expect.poll(() => posted).toContain('name="fill_ms"');
+  const ms = Number(/name="fill_ms"\r\n\r\n(\d+)/.exec(posted)?.[1]);
+  expect(ms).toBeGreaterThan(0);
+});
+
+test('the application form carries the fill_ms field and its script', async ({ page }) => {
+  await page.goto('/careers/');
+  await expect(page.locator('form input[type="hidden"][name="fill_ms"]')).toHaveCount(1);
+  await expect(page.locator('script[src="/scripts/form-guard.js"]')).toHaveCount(1);
+});
