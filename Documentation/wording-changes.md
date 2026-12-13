@@ -163,6 +163,14 @@ Everything else in `Documentation/brand/assets/profile/` is the live site's word
 | 131 | Bilingual letterhead, header | (none) | Arabic: "إمكان" (the brand name, as in the logo) and "سجل تجاري 7053412040" (CR number) | Felipe: keep the Arabic to the company name and contact details; the brand name, not a translated legal name | pending (Arabic check) |
 | 132 | Bilingual letterhead, footer | 8392 Prince Turki Bin Abdulaziz Al Awwal, 5246 King Saud University district, Riyadh, 12371, Saudi Arabia | English on three lines without the commas at the breaks; Arabic: "8392 الأمير تركي بن عبدالعزيز الأول / 5246 حي جامعة الملك سعود / الرياض 12371، المملكة العربية السعودية" | Address in both languages; the Arabic is a translation | pending (Arabic check) |
 
+## Form spam check (2026-12-14), pending Felipe's review
+
+Not published: the Privacy page stays unchanged until this is approved (D-037).
+
+| # | Page | Original | New | Why | Approved |
+|---|---|---|---|---|---|
+| 133 | `/privacy/` (section 9, Cookies and Tracking, after the three "Currently" points) | (none) | "Our contact and application forms use Cloudflare Turnstile to tell people from automated spam. When you start filling in one of these forms, Turnstile checks your browser, and Cloudflare processes that information under its own privacy policy." | Turnstile reads browser and device signals on the forms (D-037); the policy should say so | pending |
+
 ## Not wording changes, noted for completeness
 
 - **Careers:** all six roles are past their 30-day window. The new page shows them as closed under the existing "Past roles" grouping, and the open application stays available (Felipe, 2026-11-16). Text unchanged.
