@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { PAGES } from './pages';
 
@@ -80,26 +80,79 @@ test('the mode button switches light and dark and remembers the choice', async (
   await expect(html).toHaveAttribute('data-theme', 'light');
 });
 
-// Spam filter: the forms send how long the page was open (fill_ms); the API holds back submissions without it.
-test('the contact form sends fill_ms with the submission', async ({ page }) => {
-  let posted = '';
+// Spam filter (D-036, D-037): the forms send how long the page was open (fill_ms) and a Cloudflare Turnstile token.
+// Cloudflare's script is stubbed here so the tests never depend on its network: the stub renders the hidden
+// cf-turnstile-response field and answers with Cloudflare's dummy test token after a short delay.
+const TOKEN = 'XXXX.DUMMY.TOKEN.XXXX';
+const TURNSTILE_STUB = `
+  window.turnstile = {
+    renders: 0, resets: 0,
+    render(box, o) {
+      this.renders++;
+      const field = document.createElement('input');
+      field.type = 'hidden'; field.name = 'cf-turnstile-response'; box.append(field);
+      this.answer = () => setTimeout(() => { field.value = '${TOKEN}'; o.callback(field.value); }, 400);
+      this.answer();
+      return 'w1';
+    },
+    reset() { this.resets++; this.answer(); },
+  };
+  window.imkanTurnstileLoaded();`;
+
+async function contactForm(page: Page, turnstile: 'stub' | 'blocked') {
+  const posts: string[] = [];
+  const cloudflare: string[] = [];
+  await page.route('https://challenges.cloudflare.com/**', async route => {
+    cloudflare.push(route.request().url());
+    if (turnstile === 'blocked') return route.abort();
+    return route.fulfill({ status: 200, contentType: 'text/javascript', body: TURNSTILE_STUB });
+  });
   await page.route('**/api/contact', async route => {
-    posted = route.request().postData() ?? '';
+    posts.push(route.request().postData() ?? '');
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ success: true, message: 'ok' }) });
   });
   await page.goto('/');
+  return { posts, cloudflare };
+}
+
+async function fillAndSend(page: Page) {
   await page.locator('#f-first').fill('Test');
   await page.locator('#f-last').fill('Person');
   await page.locator('#f-phone').fill('+966500000000');
   await page.locator('#f-email').fill('test@example.com');
   await page.locator('#f-email').press('Enter');
-  await expect.poll(() => posted).toContain('name="fill_ms"');
-  const ms = Number(/name="fill_ms"\r\n\r\n(\d+)/.exec(posted)?.[1]);
-  expect(ms).toBeGreaterThan(0);
+}
+
+const field = (body: string, name: string) => new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(body)?.[1];
+
+test('nothing is loaded from Cloudflare until a visitor uses a form', async ({ page }) => {
+  const { cloudflare } = await contactForm(page, 'stub');
+  await page.evaluate(() => document.querySelector('#contact-form')?.scrollIntoView()); // not mouse.wheel: mobile WebKit has none
+  await page.waitForTimeout(500);
+  expect(cloudflare).toEqual([]);
 });
 
-test('the application form carries the fill_ms field and its script', async ({ page }) => {
+test('the contact form waits for the Turnstile token and sends it with fill_ms', async ({ page }) => {
+  const { posts, cloudflare } = await contactForm(page, 'stub');
+  await fillAndSend(page); // sent at once, before the stub answers: the send is held, then made with the token
+  await expect.poll(() => posts.length).toBe(1);
+  expect(cloudflare.length).toBe(1);
+  expect(cloudflare[0]).toContain('render=explicit');
+  expect(field(posts[0], 'cf-turnstile-response')).toBe(TOKEN);
+  expect(Number(field(posts[0], 'fill_ms'))).toBeGreaterThan(0);
+});
+
+test('the contact form still sends when Cloudflare cannot be reached', async ({ page }) => {
+  const { posts } = await contactForm(page, 'blocked');
+  await fillAndSend(page);
+  await expect.poll(() => posts.length).toBe(1);
+  expect(field(posts[0], 'cf-turnstile-response') ?? '').toBe('');
+  expect(Number(field(posts[0], 'fill_ms'))).toBeGreaterThan(0);
+});
+
+test('the application form carries the fill_ms field, the Turnstile box and its script', async ({ page }) => {
   await page.goto('/careers/');
   await expect(page.locator('form input[type="hidden"][name="fill_ms"]')).toHaveCount(1);
+  await expect(page.locator('form [data-turnstile]')).toHaveCount(1);
   await expect(page.locator('script[src="/scripts/form-guard.js"]')).toHaveCount(1);
 });

@@ -10,6 +10,7 @@ Based on the `security-review` and `production-audit` skills, applied to this st
 | CV uploads | Extension allowlist (.pdf, .doc, .docx), file-signature check, 5 MB limit, file name stripped of paths; the browser's content type is ignored | `validate_cv` |
 | Abuse | Per-IP rate limit (5 per 10 minutes per instance by default) and a honeypot field | `is_rate_limited`, `HONEYPOT_FIELD` |
 | Spam (2026-12-14, D-036) | Minimum time-to-submit (`fill_ms`, 3 s), JSON bodies and the Dec 2026 bot's name-and-phone shape mark a submission as suspect: stored under `PartitionKey` `suspect`, not emailed, normal reply. `FORMS_SPAM_FILTER=0` turns it off | `spam_reasons`, `site/public/scripts/form-guard.js` |
+| Bots (2026-12-14, D-037) | Cloudflare Turnstile on both forms, loaded only when a form is first used; the API confirms every token with Cloudflare and holds back failures; an outage lets submissions through. CSP allows `https://challenges.cloudflare.com` for `script-src` and `frame-src` only | `verify_turnstile`, `form-guard.js`, `site/staticwebapp.config.json` |
 | Error leakage | 500 responses return a generic message; details stay in logs, which record only the exception type | handlers |
 | Personal data in logs | Submitter emails no longer logged; only the row key | handlers |
 | Test isolation | Preview and localhost submissions go to `*test` tables and test recipients only | `is_test_mode` |

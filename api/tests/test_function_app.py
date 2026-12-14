@@ -14,6 +14,7 @@ import function_app as fa  # noqa: E402
 PDF = b'%PDF-1.4 test file'
 DOCX = b'PK\x03\x04 fake docx'
 PROD_HOST = {'x-forwarded-host': 'imkan.ai'}
+REAL_SITEVERIFY = fa._siteverify  # kept before the autouse fixture fakes it
 
 
 @pytest.fixture(autouse=True)
@@ -27,11 +28,16 @@ def fakes(monkeypatch):
         ),
     )
     for name in ('FORMS_TEST_MODE', 'FORMS_TEST_RECIPIENTS', 'CONTACT_NOTIFICATION_RECIPIENTS',
-                 'FORMS_RATE_LIMIT', 'FORMS_RATE_WINDOW_SECONDS', 'FORMS_BLOCKED_EMAILS'):
+                 'FORMS_RATE_LIMIT', 'FORMS_RATE_WINDOW_SECONDS', 'FORMS_BLOCKED_EMAILS',
+                 'TURNSTILE_SECRET_KEY'):
         monkeypatch.delenv(name, raising=False)
     # The spam filter has its own tests below; the other tests check the rest of the flow.
     monkeypatch.setenv('FORMS_SPAM_FILTER', '0')
     fa.reset_rate_limits()
+
+    def no_network(secret, token, ip):
+        raise AssertionError('a test reached Cloudflare without faking _siteverify')
+    monkeypatch.setattr(fa, '_siteverify', no_network)
     return saved, emails
 
 
@@ -364,3 +370,132 @@ def test_other_emails_pass_the_blocklist(fakes, spam_filter_on, monkeypatch):
     fa.handle_contact(multipart_request('contact', HUMAN))
     assert saved[0][1]['PartitionKey'] == 'contact'
     assert len(emails) == 1
+
+
+# ---------------- Turnstile ----------------
+
+TOKEN = 'XXXX.DUMMY.TOKEN.XXXX'
+
+
+@pytest.fixture
+def cloudflare(monkeypatch):
+    """Fake siteverify: answers with `reply` (or raises it) and records the calls."""
+    state = {'reply': {'success': True}, 'calls': []}
+
+    def fake(secret, token, ip):
+        state['calls'].append({'secret': secret, 'token': token, 'ip': ip})
+        if isinstance(state['reply'], Exception):
+            raise state['reply']
+        return state['reply']
+    monkeypatch.setattr(fa, '_siteverify', fake)
+    return state
+
+
+@pytest.fixture
+def live_secret(monkeypatch, spam_filter_on):
+    monkeypatch.setenv('TURNSTILE_SECRET_KEY', 'live-secret-for-tests')
+
+
+def test_turnstile_skipped_without_a_secret(fakes, spam_filter_on, cloudflare):
+    saved, emails = fakes
+    fa.handle_contact(multipart_request('contact', HUMAN))
+    assert saved[0][1]['turnstile'] == 'skipped' and saved[0][1]['PartitionKey'] == 'contact'
+    assert cloudflare['calls'] == [] and len(emails) == 1
+
+
+def test_turnstile_pass(fakes, live_secret, cloudflare):
+    saved, emails = fakes
+    fa.handle_contact(multipart_request('contact', {**HUMAN, 'cf-turnstile-response': TOKEN}))
+    assert cloudflare['calls'] == [{'secret': 'live-secret-for-tests', 'token': TOKEN, 'ip': '203.0.113.7'}]
+    assert saved[0][1]['turnstile'] == 'ok' and saved[0][1]['PartitionKey'] == 'contact'
+    assert len(emails) == 1
+
+
+def test_turnstile_failure_is_held_back(fakes, live_secret, cloudflare):
+    saved, emails = fakes
+    cloudflare['reply'] = {'success': False, 'error-codes': ['invalid-input-response']}
+    resp = fa.handle_contact(multipart_request('contact', {**HUMAN, 'cf-turnstile-response': 'forged'}))
+    assert body(resp)['success'] is True and body(resp)['emailed'] is False
+    assert saved[0][1]['PartitionKey'] == 'suspect'
+    assert saved[0][1]['spamReasons'] == 'turnstile-failed'
+    assert emails == []
+
+
+def test_turnstile_missing_token_is_held_back_without_a_call(fakes, live_secret, cloudflare):
+    saved, emails = fakes
+    fa.handle_contact(multipart_request('contact', HUMAN))
+    assert cloudflare['calls'] == []
+    assert saved[0][1]['spamReasons'] == 'turnstile-failed'
+    assert emails == []
+
+
+def test_turnstile_outage_lets_the_lead_through(fakes, live_secret, cloudflare):
+    saved, emails = fakes
+    cloudflare['reply'] = fa.urllib.error.URLError('down')
+    fa.handle_contact(multipart_request('contact', {**HUMAN, 'cf-turnstile-response': TOKEN}))
+    assert saved[0][1]['turnstile'] == 'unavailable' and saved[0][1]['PartitionKey'] == 'contact'
+    assert len(emails) == 1
+
+
+def test_turnstile_on_applications(fakes, live_secret, cloudflare):
+    saved, emails = fakes
+    cloudflare['reply'] = {'success': False, 'error-codes': ['timeout-or-duplicate']}
+    fa.handle_apply(multipart_request('apply', {**APPLY, 'fill_ms': '90000', 'cf-turnstile-response': TOKEN},
+                                      {'cv': ('cv.pdf', PDF, 'application/pdf')}))
+    assert saved[0][1]['spamReasons'] == 'turnstile-failed'
+    assert emails == []
+
+
+def test_turnstile_test_mode_uses_the_test_secret(fakes, live_secret, cloudflare):
+    saved, _ = fakes
+    preview = {'x-forwarded-host': 'nice-bush-0890c9503-44.westeurope.2.azurestaticapps.net'}
+    fa.handle_contact(multipart_request('contact', {**HUMAN, 'cf-turnstile-response': TOKEN}, headers=preview))
+    assert cloudflare['calls'][0]['secret'] == fa.TURNSTILE_TEST_SECRET
+    assert saved[0][0] == 'contactsubmissionstest' and saved[0][1]['turnstile'] == 'ok'
+
+
+def test_turnstile_test_mode_without_token_is_skipped(fakes, live_secret, cloudflare):
+    saved, _ = fakes
+    fa.handle_contact(multipart_request('contact', HUMAN, headers={'x-forwarded-host': 'localhost'}))
+    assert cloudflare['calls'] == []
+    assert saved[0][1]['turnstile'] == 'skipped' and saved[0][1]['PartitionKey'] == 'contact'
+
+
+def test_turnstile_off_with_the_spam_filter(fakes, monkeypatch, cloudflare):
+    saved, emails = fakes
+    monkeypatch.setenv('TURNSTILE_SECRET_KEY', 'live-secret-for-tests')  # FORMS_SPAM_FILTER=0 from the fixture
+    fa.handle_contact(multipart_request('contact', HUMAN))
+    assert cloudflare['calls'] == [] and saved[0][1]['turnstile'] == 'skipped'
+    assert len(emails) == 1
+
+
+def test_turnstile_token_length_is_limited():
+    resp = fa.handle_contact(multipart_request('contact', {**HUMAN, 'cf-turnstile-response': 'x' * 2049}))
+    assert resp.status_code == 400
+
+
+def test_siteverify_request_shape(monkeypatch):
+    seen = {}
+
+    class Reply:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def read(self):
+            return b'{"success": true}'
+
+    def fake_urlopen(request, timeout):
+        seen['url'], seen['timeout'] = request.full_url, timeout
+        seen['body'] = dict(fa.urllib.parse.parse_qsl(request.data.decode()))
+        return Reply()
+    monkeypatch.setattr(fa.urllib.request, 'urlopen', fake_urlopen)
+    assert REAL_SITEVERIFY('s3cret', TOKEN, '203.0.113.7') == {'success': True}
+    assert seen['url'] == fa.TURNSTILE_VERIFY_URL and seen['timeout'] == fa.TURNSTILE_TIMEOUT_SECONDS
+    assert seen['body']['secret'] == 's3cret' and seen['body']['response'] == TOKEN
+    assert seen['body']['remoteip'] == '203.0.113.7' and len(seen['body']['idempotency_key']) == 36
+    seen.clear()
+    REAL_SITEVERIFY('s3cret', TOKEN, 'unknown')
+    assert 'remoteip' not in seen['body']

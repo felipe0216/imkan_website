@@ -500,6 +500,8 @@
           <div class="field"><label for="f-message">Message (optional)</label>
             <textarea id="f-message" name="message" rows="6" maxlength="5000"></textarea></div>
           <input type="text" name="company_website" tabindex="-1" autocomplete="off" aria-hidden="true" hidden><input type="hidden" name="fill_ms" value="">
+          <!-- Cloudflare Turnstile (D-037). TODO(Felipe): the live site key from the Cloudflare dashboard goes in data-sitekey; while it is empty the live site loads no Turnstile (previews use Cloudflare's test key). -->
+          <div class="form__turnstile form__turnstile--quiet" data-turnstile data-sitekey=""></div>
           <div class="btn-row"><button class="btn btn--primary" type="submit">Send Message</button></div>
           <p class="form__status" role="status" data-form-status></p>
           <p class="t-small muted">We'll get back to you shortly.</p>
