@@ -127,7 +127,7 @@ const field = (body: string, name: string) => new RegExp(`name="${name}"\\r\\n\\
 
 test('nothing is loaded from Cloudflare until a visitor uses a form', async ({ page }) => {
   const { cloudflare } = await contactForm(page, 'stub');
-  await page.mouse.wheel(0, 4000);
+  await page.evaluate(() => document.querySelector('#contact-form')?.scrollIntoView()); // not mouse.wheel: mobile WebKit has none
   await page.waitForTimeout(500);
   expect(cloudflare).toEqual([]);
 });
