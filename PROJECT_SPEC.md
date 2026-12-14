@@ -167,7 +167,7 @@ Work proceeds one major item at a time, each split into small steps, each step r
 | Build | Vite 6 (`site/`), `npm run dev` on 5173, `npm run preview` on 4173 |
 | Tests | Playwright 1.65 + axe (local Chrome), pytest + ruff for `api/` |
 | Skill tooling | `design-taste-frontend` scripts, run by hand (manual gate), Chrome headless over CDP |
-| Azure app settings | `AZURE_STORAGE_CONNECTION_STRING`, `ACS_EMAIL_CONNECTION_STRING`, `ACS_SENDER_ADDRESS`, `CONTACT_NOTIFICATION_RECIPIENTS`, `FORMS_TEST_MODE`, `FORMS_TEST_RECIPIENTS`, `FORMS_RATE_LIMIT`, `FORMS_RATE_WINDOW_SECONDS` |
+| Azure app settings | `AZURE_STORAGE_CONNECTION_STRING`, `ACS_EMAIL_CONNECTION_STRING`, `ACS_SENDER_ADDRESS`, `CONTACT_NOTIFICATION_RECIPIENTS`, `FORMS_TEST_MODE`, `FORMS_TEST_RECIPIENTS`, `FORMS_RATE_LIMIT`, `FORMS_RATE_WINDOW_SECONDS`, `FORMS_SPAM_FILTER` (optional, `0` turns the spam filter off), `FORMS_BLOCKED_EMAILS` (optional, sender emails to hold back) |
 | Secrets | GitHub secret for the SWA deploy token; Azure app settings; never in the repo |
 | Dependency manifests | `site/package.json` (+ lock) and `api/requirements*.txt`, where each tool reads them (see Constraints, item 8) |
 

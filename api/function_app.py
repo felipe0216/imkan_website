@@ -1,7 +1,14 @@
 """Imkan.ai website API: contact form (/api/contact) and job applications (/api/apply).
 
-Both endpoints accept either JSON (the current React site) or form data
-(multipart/form-data or urlencoded, as posted by the new static site's forms).
+Both endpoints accept either JSON (the old React site's format) or form data
+(multipart/form-data or urlencoded, as posted by the site's forms).
+
+Spam filter: submissions that look automated (see spam_reasons) are still
+stored, under PartitionKey 'suspect' with the reasons, but not emailed, and the
+sender gets the normal success reply. FORMS_SPAM_FILTER=0 turns it off.
+FORMS_BLOCKED_EMAILS (app setting, comma-separated) lists sender emails to hold
+back the same way: each entry is an address or 'sha256:<hex of the lowercased
+address>', so addresses need not be written in plain text anywhere.
 
 Test mode (ADR 0004): submissions from preview environments or localhost are
 stored in separate tables and only emailed to FORMS_TEST_RECIPIENTS, so testing
@@ -10,6 +17,7 @@ never touches real data or the real inbox. FORMS_TEST_MODE=1/0 forces it on/off.
 
 import azure.functions as func
 import base64
+import hashlib
 import binascii
 import html
 import json
@@ -58,10 +66,20 @@ FIELD_LIMITS = {
     'jobTitle': 200,
     'jobId': 100,
     'linkedin': 300,
+    'fill_ms': 20,
 }
 
 # Hidden field that people never see or fill in; bots often do.
 HONEYPOT_FIELD = 'company_website'
+
+# Hidden field the site's form script fills with how long the page was open
+# (milliseconds) when the form was sent. Missing or too small suggests a script.
+TIMING_FIELD = 'fill_ms'
+MIN_FILL_MS = 3000
+SUSPECT_PARTITION = 'suspect'
+# The bot seen in Dec 2026: a one-word last name of mixed-case letters
+# ("kHtQwPzLm" style) together with a bare 9-digit phone number.
+BARE_PHONE_RE = re.compile(r'^\d{9}$')
 
 EMAIL_RE = re.compile(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
 
@@ -223,6 +241,7 @@ def read_submission(req, field_names):
         form = req.form
         fields = {name: (form.get(name) or '') for name in field_names}
         fields[HONEYPOT_FIELD] = form.get(HONEYPOT_FIELD) or ''
+        fields[TIMING_FIELD] = form.get(TIMING_FIELD) or ''
         upload = req.files.get('cv') or req.files.get('cvFile')
         if upload is not None and upload.filename:
             data = upload.read(MAX_CV_BYTES + 1)
@@ -236,6 +255,7 @@ def read_submission(req, field_names):
             raise SubmissionError('Request must contain valid JSON or form data')
         fields = {name: body.get(name) or '' for name in field_names}
         fields[HONEYPOT_FIELD] = body.get(HONEYPOT_FIELD) or ''
+        fields[TIMING_FIELD] = body.get(TIMING_FIELD) or ''
         cv_base64 = (body.get('cvBase64') or '').strip()
         if cv_base64:
             try:
@@ -249,6 +269,54 @@ def read_submission(req, field_names):
         if name in fields and len(fields[name]) > limit:
             raise SubmissionError(f'{name} is too long (maximum {limit} characters)')
     return fields, cv
+
+
+def _looks_generated(last_name, phone):
+    last_name = last_name or ''
+    return (
+        ' ' not in last_name
+        and len(last_name) >= 6
+        and sum(ch.isupper() for ch in last_name[1:]) >= 2
+        and not last_name.isupper()
+        and bool(BARE_PHONE_RE.match(phone or ''))
+    )
+
+
+def _blocked_emails():
+    raw = os.environ.get('FORMS_BLOCKED_EMAILS') or ''
+    return {entry.strip().lower() for entry in raw.split(',') if entry.strip()}
+
+
+def is_blocked_email(email):
+    email = (email or '').strip().lower()
+    if not email:
+        return False
+    blocked = _blocked_emails()
+    digest = 'sha256:' + hashlib.sha256(email.encode('utf-8')).hexdigest()
+    return email in blocked or digest in blocked
+
+
+def spam_reasons(fields, from_form, check_name=False):
+    """Return a list of reasons the submission looks automated (empty if none)."""
+    if _env_flag('FORMS_SPAM_FILTER') is False:
+        return []
+    reasons = []
+    if not from_form:
+        reasons.append('json-body')
+    raw_ms = fields.get(TIMING_FIELD, '')
+    if not raw_ms:
+        reasons.append('no-timing')
+    else:
+        try:
+            if int(raw_ms) < MIN_FILL_MS:
+                reasons.append('too-fast')
+        except ValueError:
+            reasons.append('bad-timing')
+    if check_name and _looks_generated(fields.get('lastName'), fields.get('phone')):
+        reasons.append('generated-name')
+    if is_blocked_email(fields.get('email')):
+        reasons.append('blocked-email')
+    return reasons
 
 
 def validate_cv(cv):
@@ -462,21 +530,26 @@ def handle_contact(req):
         if not EMAIL_RE.match(fields['email']):
             return _response(400, {'error': 'Invalid email format'})
 
+        reasons = spam_reasons(fields, _is_form_request(req), check_name=True)
         submitted_at = _now_iso()
         row_key = _new_row_key()
         entity = TableEntity()
-        entity['PartitionKey'] = 'contact'
+        entity['PartitionKey'] = SUSPECT_PARTITION if reasons else 'contact'
         entity['RowKey'] = row_key
         for name in CONTACT_FIELDS:
             entity[name] = fields[name]
         entity['submittedAt'] = submitted_at
         entity['ipAddress'] = ip
         entity['userAgent'] = req.headers.get('user-agent', 'unknown')
+        entity['fillMs'] = fields[TIMING_FIELD]
+        if reasons:
+            entity['spamReasons'] = ','.join(reasons)
 
         save_entity(_table_name(CONTACT_TABLE, test_mode), entity)
-        logging.info('Contact form saved: %s (test mode: %s)', row_key, test_mode)
+        logging.info('Contact form saved: %s (test mode: %s, suspect: %s)',
+                     row_key, test_mode, ','.join(reasons) or 'no')
 
-        emailed = send_notification_email(fields, submitted_at, test_mode)
+        emailed = False if reasons else send_notification_email(fields, submitted_at, test_mode)
         return _response(200, {
             'success': True,
             'message': 'Contact form submitted successfully',
@@ -526,10 +599,11 @@ def handle_apply(req):
         if fields['email'] and not EMAIL_RE.match(fields['email']):
             return _response(400, {'error': 'Invalid email format'})
 
+        reasons = spam_reasons(fields, _is_form_request(req))
         submitted_at = _now_iso()
         row_key = _new_row_key()
         entity = TableEntity()
-        entity['PartitionKey'] = 'application'
+        entity['PartitionKey'] = SUSPECT_PARTITION if reasons else 'application'
         entity['RowKey'] = row_key
         for name in APPLICATION_FIELDS:
             entity[name] = fields[name]
@@ -539,11 +613,18 @@ def handle_apply(req):
         entity['submittedAt'] = submitted_at
         entity['ipAddress'] = ip
         entity['userAgent'] = req.headers.get('user-agent', 'unknown')
+        entity['fillMs'] = fields[TIMING_FIELD]
+        if reasons:
+            entity['spamReasons'] = ','.join(reasons)
 
         save_entity(_table_name(APPLICATION_TABLE, test_mode), entity)
-        logging.info('Job application saved: %s (test mode: %s)', row_key, test_mode)
+        logging.info('Job application saved: %s (test mode: %s, suspect: %s)',
+                     row_key, test_mode, ','.join(reasons) or 'no')
 
-        emailed = send_application_email(fields, submitted_at, cv_bytes, cv_name, cv_type, test_mode)
+        if reasons:
+            emailed = False
+        else:
+            emailed = send_application_email(fields, submitted_at, cv_bytes, cv_name, cv_type, test_mode)
         return _response(200, {
             'success': True,
             'message': 'Application submitted successfully',
